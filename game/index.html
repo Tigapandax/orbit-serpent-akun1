@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORBIT SERPENT — neon snake star collector</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #05030f; height: 100%; overflow: hidden; }
+  #wrap { display: flex; align-items: center; justify-content: center; height: 100vh; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="1280" height="720"></canvas></div>
+<script>
+"use strict";
+// ORBIT SERPENT — a neon snake that collects stars.
+// Built by an AI agent from one prompt: "Build a neon snake game that collects stars".
+// Controls: arrow keys / WASD to steer, R or tap to restart. Touch: swipe to steer.
+
+const W = 1280, H = 720;
+const COLS = 40, ROWS = 21;
+const CELL = 30;
+const OX = (W - COLS * CELL) / 2;   // 40
+const OY = 82;                       // playfield top, below the HUD band
+const PH = ROWS * CELL;              // 630 -> bottom edge at 712, inside the 720 canvas
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+// Render at a higher backing resolution when asked (?scale=1.5 gives a crisp 1920x1080 capture).
+const RENDER_SCALE = parseFloat(new URLSearchParams(location.search).get("scale") || "1");
+if (RENDER_SCALE !== 1) {
+  canvas.width = W * RENDER_SCALE;
+  canvas.height = H * RENDER_SCALE;
+  canvas.style.width = W + "px";
+  canvas.style.height = H + "px";
+  ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+}
+
+// Deterministic-ish starfield background (fixed seed so captures look the same).
+function mulberry(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const bgRand = mulberry(20261203);
+const bgStars = [];
+for (let i = 0; i < 160; i++) {
+  bgStars.push({ x: bgRand() * W, y: bgRand() * H, r: 0.6 + bgRand() * 1.7, p: bgRand() * Math.PI * 2 });
+}
+
+const state = {
+  snake: [],        // [{x,y}, ...] head first, grid coords
+  prevSnake: [],    // previous step positions, for smooth interpolation
+  dir: { x: 1, y: 0 },
+  nextDir: { x: 1, y: 0 },
+  star: { x: 30, y: 11 },
+  score: 0,
+  stars: 0,
+  best: 0,
+  stepMs: 150,
+  acc: 0,
+  lastTs: 0,
+  over: false,
+  started: false,
+  particles: [],
+  popups: [],
+  flash: 0,
+  autopilot: new URLSearchParams(location.search).get("auto") === "1",
+  speedScale: parseFloat(new URLSearchParams(location.search).get("speed") || "1"),
+};
+
+function reset() {
+  const cy = Math.floor(ROWS / 2);
+  state.snake = [
+    { x: 10, y: cy }, { x: 9, y: cy }, { x: 8, y: cy }, { x: 7, y: cy }, { x: 6, y: cy },
+  ];
+  state.prevSnake = state.snake.map(s => ({ ...s }));
+  state.dir = { x: 1, y: 0 };
+  state.nextDir = { x: 1, y: 0 };
+  state.score = 0;
+  state.stars = 0;
+  state.stepMs = 150;
+  state.acc = 0;
+  state.over = false;
+  state.started = true;
+  state.particles = [];
+  state.popups = [];
+  placeStar();
+}
+
+function placeStar() {
+  const taken = new Set(state.snake.map(s => s.x + "," + s.y));
+  for (let tries = 0; tries < 400; tries++) {
+    const x = Math.floor(Math.random() * COLS);
+    const y = Math.floor(Math.random() * ROWS);
+    if (!taken.has(x + "," + y)) { state.star = { x, y }; return; }
+  }
+  state.star = { x: 0, y: 0 };
+}
+
+function burst(gx, gy) {
+  const cx = OX + gx * CELL + CELL / 2;
+  const cy = OY + gy * CELL + CELL / 2;
+  for (let i = 0; i < 22; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = 40 + Math.random() * 160;
+    state.particles.push({
+      x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      life: 0.55 + Math.random() * 0.35, age: 0,
+      hue: 45 + Math.random() * 25,
+    });
+  }
+  state.flash = 1;
+}
+
+function step() {
+  state.prevSnake = state.snake.map(s => ({ ...s }));
+  state.dir = state.nextDir;
+  const head = state.snake[0];
+  const nx = head.x + state.dir.x;
+  const ny = head.y + state.dir.y;
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) { gameOver(); return; }
+  const eats = nx === state.star.x && ny === state.star.y;
+  const body = eats ? state.snake : state.snake.slice(0, -1);
+  for (const s of body) {
+    if (s.x === nx && s.y === ny) { gameOver(); return; }
+  }
+  state.snake.unshift({ x: nx, y: ny });
+  if (eats) {
+    state.stars += 1;
+    state.score += 10;
+    state.stepMs = Math.max(72, state.stepMs - 4);
+    burst(nx, ny);
+    state.popups.push({
+      x: OX + nx * CELL + CELL / 2,
+      y: OY + ny * CELL - 4,
+      age: 0, life: 0.9,
+      text: "+10",
+    });
+    placeStar();
+  } else {
+    state.snake.pop();
+  }
+  if (state.score > state.best) state.best = state.score;
+}
+
+function gameOver() {
+  state.over = true;
+  const head = state.snake[0];
+  burst(head.x, head.y);
+}
+
+// --- Autopilot: BFS to the star, with a safety check that the tail stays reachable. ---
+function bfsPath(from, to, blocked) {
+  const key = (x, y) => x + "," + y;
+  const prev = new Map();
+  const seen = new Set([key(from.x, from.y)]);
+  const queue = [{ x: from.x, y: from.y }];
+  const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur.x === to.x && cur.y === to.y) {
+      const path = [];
+      let node = cur;
+      while (node && !(node.x === from.x && node.y === from.y)) {
+        path.push(node);
+        node = prev.get(key(node.x, node.y));
+      }
+      return path.reverse();
+    }
+    for (const d of dirs) {
+      const nx = cur.x + d.x, ny = cur.y + d.y;
+      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
+      const k = key(nx, ny);
+      if (seen.has(k) || blocked.has(k)) continue;
+      seen.add(k);
+      prev.set(k, cur);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+
+function autopilotDir() {
+  const head = state.snake[0];
+  const tail = state.snake[state.snake.length - 1];
+  const blocked = new Set(state.snake.slice(0, -1).map(s => s.x + "," + s.y));
+  const toStar = bfsPath(head, state.star, blocked);
+  const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+  const legal = dirs.filter(d => !(d.x === -state.dir.x && d.y === -state.dir.y));
+  function safeAfter(d) {
+    const nx = head.x + d.x, ny = head.y + d.y;
+    if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return false;
+    const eats = nx === state.star.x && ny === state.star.y;
+    const newSnake = [{ x: nx, y: ny }, ...state.snake];
+    if (!eats) newSnake.pop();
+    const nb = new Set(newSnake.slice(1, -1).map(s => s.x + "," + s.y));
+    const nt = newSnake[newSnake.length - 1];
+    return bfsPath({ x: nx, y: ny }, nt, nb) !== null;
+  }
+  if (toStar && toStar.length) {
+    const d = { x: toStar[0].x - head.x, y: toStar[0].y - head.y };
+    if (safeAfter(d)) return d;
+  }
+  // No safe star path: chase the tail, else take any safe move, else keep going.
+  const toTail = bfsPath(head, tail, blocked);
+  if (toTail && toTail.length) {
+    const d = { x: toTail[0].x - head.x, y: toTail[0].y - head.y };
+    if (safeAfter(d)) return d;
+  }
+  for (const d of legal) if (safeAfter(d)) return d;
+  return state.dir;
+}
+
+// --- Drawing ---
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function drawStarShape(cx, cy, r, rot) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.45;
+    const a = rot + (i * Math.PI) / 5 - Math.PI / 2;
+    const px = cx + Math.cos(a) * rad;
+    const py = cy + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function draw(now) {
+  // Background: deep space gradient + twinkling starfield.
+  const g = ctx.createRadialGradient(W / 2, H / 2, 80, W / 2, H / 2, 780);
+  g.addColorStop(0, "#12082e");
+  g.addColorStop(0.55, "#0a0520");
+  g.addColorStop(1, "#040210");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  for (const s of bgStars) {
+    const tw = 0.45 + 0.55 * Math.abs(Math.sin(now / 900 + s.p));
+    ctx.fillStyle = "rgba(190,220,255," + (0.5 * tw).toFixed(3) + ")";
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Playfield: neon grid + frame.
+  const fw = COLS * CELL, fh = ROWS * CELL;
+  ctx.save();
+  ctx.strokeStyle = "rgba(64,224,255,0.10)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= COLS; x++) { ctx.moveTo(OX + x * CELL, OY); ctx.lineTo(OX + x * CELL, OY + fh); }
+  for (let y = 0; y <= ROWS; y++) { ctx.moveTo(OX, OY + y * CELL); ctx.lineTo(OX + fw, OY + y * CELL); }
+  ctx.stroke();
+  ctx.shadowColor = "#22d3ee";
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = "rgba(34,211,238,0.85)";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(OX, OY, fw, fh);
+  ctx.restore();
+
+  // The star to collect: golden, pulsing, slowly rotating, with a halo and orbit ring.
+  const sx = OX + state.star.x * CELL + CELL / 2;
+  const sy = OY + state.star.y * CELL + CELL / 2;
+  const pulse = 1 + 0.18 * Math.sin(now / 160);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,213,74,0.5)";
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([5, 7]);
+  ctx.lineDashOffset = -now / 40;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, 24 * pulse, 10 * pulse, -0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.shadowColor = "#ffd54a";
+  ctx.shadowBlur = 26;
+  ctx.fillStyle = "#ffd54a";
+  drawStarShape(sx, sy, 13 * pulse, now / 1400);
+  ctx.fill();
+  ctx.fillStyle = "#fff3c4";
+  drawStarShape(sx, sy, 6.5 * pulse, now / 1400);
+  ctx.fill();
+  ctx.restore();
+
+  // The serpent: smooth-interpolated glowing segments, cyan head to magenta tail.
+  const t = state.over ? 1 : Math.min(1, state.acc / state.stepMs);
+  const pts = state.snake.map((s, i) => {
+    const p = state.prevSnake[Math.min(i, state.prevSnake.length - 1)] || s;
+    return {
+      x: OX + lerp(p.x, s.x, t) * CELL + CELL / 2,
+      y: OY + lerp(p.y, s.y, t) * CELL + CELL / 2,
+    };
+  });
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = pts.length - 2; i >= 0; i--) {
+      const f = i / Math.max(1, pts.length - 1);
+      const hue = 187 + f * 130; // cyan -> magenta
+      ctx.strokeStyle = pass === 0
+        ? "hsla(" + hue + ",100%,60%,0.30)"
+        : "hsla(" + hue + ",100%," + (72 - f * 14) + "%,0.98)";
+      ctx.lineWidth = pass === 0 ? 26 - f * 10 : 15 - f * 6;
+      ctx.shadowColor = "hsl(" + hue + ",100%,60%)";
+      ctx.shadowBlur = pass === 0 ? 22 : 8;
+      ctx.beginPath();
+      ctx.moveTo(pts[i + 1].x, pts[i + 1].y);
+      ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    }
+  }
+  // Head: bright core + eyes looking along travel direction.
+  const hp = pts[0];
+  ctx.shadowColor = "#67e8f9";
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = "#a5f3fc";
+  ctx.beginPath();
+  ctx.arc(hp.x, hp.y, 10.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  const ex = state.dir.x * 3.4, ey = state.dir.y * 3.4;
+  const px = -state.dir.y * 4.2, py = state.dir.x * 4.2;
+  ctx.fillStyle = "#082f3a";
+  ctx.beginPath(); ctx.arc(hp.x + ex + px, hp.y + ey + py, 2.3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(hp.x + ex - px, hp.y + ey - py, 2.3, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  // Particles from eaten stars.
+  for (const p of state.particles) {
+    const a = Math.max(0, 1 - p.age / p.life);
+    ctx.fillStyle = "hsla(" + p.hue + ",100%,68%," + a.toFixed(3) + ")";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (state.flash > 0.02) {
+    ctx.fillStyle = "rgba(255,213,74," + (state.flash * 0.07).toFixed(3) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+  // Floating score popups.
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.font = "800 24px 'Segoe UI', system-ui, sans-serif";
+  for (const p of state.popups) {
+    const a = Math.max(0, 1 - p.age / p.life);
+    ctx.fillStyle = "rgba(255,213,74," + a.toFixed(3) + ")";
+    ctx.shadowColor = "#ffd54a";
+    ctx.shadowBlur = 12 * a;
+    ctx.fillText(p.text, p.x, p.y - p.age * 42);
+  }
+  ctx.restore();
+
+  // HUD.
+  ctx.save();
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "#e879f9";
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = "#f0abfc";
+  ctx.font = "700 34px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("ORBIT SERPENT", OX, 42);
+  ctx.shadowBlur = 0;
+  ctx.font = "600 21px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#a5f3fc";
+  ctx.textAlign = "right";
+  ctx.fillText("SCORE " + state.score + "   ★ " + state.stars + "   BEST " + state.best, OX + fw, 42);
+  ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "rgba(203,213,225,0.75)";
+  ctx.fillText("collect the stars — every star makes you longer and faster", OX + fw, 68);
+  ctx.restore();
+
+  if (state.over) {
+    ctx.save();
+    ctx.fillStyle = "rgba(4,2,16,0.72)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#f472b6";
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = "#fda4af";
+    ctx.font = "800 64px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("GAME OVER", W / 2, H / 2 - 40);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "600 26px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("Score " + state.score + " · Stars " + state.stars, W / 2, H / 2 + 12);
+    ctx.font = "500 20px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = "#a5f3fc";
+    ctx.fillText("Press R or tap to play again", W / 2, H / 2 + 52);
+    ctx.restore();
+  }
+}
+
+function frame(ts) {
+  if (!state.lastTs) state.lastTs = ts;
+  const dt = Math.min(100, ts - state.lastTs) * state.speedScale;
+  state.lastTs = ts;
+  if (state.started && !state.over) {
+    state.acc += dt;
+    while (state.acc >= state.stepMs) {
+      state.acc -= state.stepMs;
+      if (state.autopilot) state.nextDir = autopilotDir();
+      step();
+      if (state.over) break;
+    }
+  }
+  for (const p of state.particles) {
+    p.age += dt / 1000;
+    p.x += p.vx * dt / 1000;
+    p.y += p.vy * dt / 1000;
+    p.vx *= 0.96; p.vy *= 0.96;
+  }
+  state.particles = state.particles.filter(p => p.age < p.life);
+  for (const p of state.popups) p.age += dt / 1000;
+  state.popups = state.popups.filter(p => p.age < p.life);
+  state.flash *= 0.88;
+  draw(ts);
+  requestAnimationFrame(frame);
+}
+
+// --- Input ---
+const KEYDIRS = {
+  ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+  w: { x: 0, y: -1 }, s: { x: 0, y: 1 }, a: { x: -1, y: 0 }, d: { x: 1, y: 0 },
+  W: { x: 0, y: -1 }, S: { x: 0, y: 1 }, A: { x: -1, y: 0 }, D: { x: 1, y: 0 },
+};
+window.addEventListener("keydown", (e) => {
+  if (e.key === "r" || e.key === "R") { if (state.over) reset(); return; }
+  const d = KEYDIRS[e.key];
+  if (!d) return;
+  e.preventDefault();
+  if (state.over) return;
+  if (d.x === -state.dir.x && d.y === -state.dir.y) return; // no instant reverse
+  state.nextDir = d;
+});
+let touchStart = null;
+canvas.addEventListener("touchstart", (e) => {
+  touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  if (state.over) reset();
+}, { passive: true });
+canvas.addEventListener("touchmove", (e) => {
+  if (!touchStart) return;
+  const dx = e.touches[0].clientX - touchStart.x;
+  const dy = e.touches[0].clientY - touchStart.y;
+  if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+  const d = Math.abs(dx) > Math.abs(dy)
+    ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+  if (!(d.x === -state.dir.x && d.y === -state.dir.y)) state.nextDir = d;
+  touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+
+// Test hooks for headless verification (not used in normal play).
+window.__orbit = {
+  state,
+  reset,
+  stepOnce() { if (state.autopilot) state.nextDir = autopilotDir(); step(); },
+  setDir(x, y) { state.nextDir = { x, y }; },
+};
+
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

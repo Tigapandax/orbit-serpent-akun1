@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scene B — the agent working</title>
+<style>
+  html, body { margin:0; height:100%; background:#040210; overflow:hidden;
+    font-family:'Segoe UI', system-ui, sans-serif; }
+  #stage { width:1920px; height:1080px; position:relative;
+    background: radial-gradient(ellipse at 50% 42%, #150a38 0%, #0a0520 55%, #040210 100%); }
+  #ed { position:absolute; left:170px; top:245px; width:1180px; height:795px;
+    background:rgba(8,5,24,0.95); border:2px solid rgba(232,121,249,0.45); border-radius:18px;
+    box-shadow:0 0 60px rgba(232,121,249,0.20), 0 30px 80px rgba(0,0,0,0.6); overflow:hidden; }
+  #tab { height:54px; border-bottom:1px solid rgba(148,163,184,0.25);
+    display:flex; align-items:center; padding:0 24px; gap:12px;
+    font-family:'JetBrains Mono', monospace; font-size:20px; color:#e2e8f0; }
+  #tab .file { background:rgba(34,211,238,0.14); border:1px solid rgba(34,211,238,0.4);
+    border-radius:8px; padding:5px 14px; color:#a5f3fc; }
+  #tab .agent { color:#f0abfc; }
+  #code { padding:26px 30px; font-family:'JetBrains Mono', monospace; font-size:22.5px;
+    line-height:1.52; color:#cbd5e1; white-space:pre; }
+  .k { color:#f0abfc; } .s { color:#ffd54a; } .n { color:#67e8f9; } .c { color:#64748b; }
+  .ln { opacity:0; }
+  .ln.on { opacity:1; }
+  #side { position:absolute; left:1400px; top:245px; width:380px; }
+  #side h2 { color:#f0abfc; font-size:30px; margin:6px 0 26px; text-shadow:0 0 22px rgba(232,121,249,0.5); }
+  .step { display:flex; gap:14px; align-items:flex-start; margin-bottom:30px;
+    color:#e2e8f0; font-size:25px; line-height:1.3; opacity:0.28; transition:opacity 0.4s; }
+  .step.done { opacity:1; }
+  .box { flex:0 0 34px; width:34px; height:34px; border-radius:9px; margin-top:2px;
+    border:2px solid rgba(148,163,184,0.5); display:flex; align-items:center; justify-content:center;
+    font-size:22px; color:#040210; }
+  .step.done .box { background:#34d399; border-color:#34d399; }
+  .step small { display:block; color:#94a3b8; font-size:20px; margin-top:3px; }
+  #cap { margin-top:38px; color:#a5f3fc; font-size:27px; font-weight:700; line-height:1.35;
+    text-shadow:0 0 20px rgba(34,211,238,0.5); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="ed">
+    <div id="tab"><span class="agent">agent</span> writing <span class="file">game/index.html</span></div>
+    <div id="code"></div>
+  </div>
+  <div id="side">
+    <h2>agent at work</h2>
+    <div class="step" id="s1"><div class="box">✓</div><div>neon serpent + star field<small>canvas, glow, particles</small></div></div>
+    <div class="step" id="s2"><div class="box">✓</div><div>score, speed-up, game over<small>keyboard + touch controls</small></div></div>
+    <div class="step" id="s3"><div class="box">✓</div><div>autopilot test passed<small>155 stars collected, crash → restart OK</small></div></div>
+    <div class="step" id="s4"><div class="box">✓</div><div>rendering this video<small>real gameplay next →</small></div></div>
+    <div id="cap">every line written by the agent, live in this session</div>
+  </div>
+</div>
+<script>
+  const lines = [
+    '<span class="c">// ORBIT SERPENT — a neon snake that collects stars</span>',
+    '<span class="k">const</span> COLS = <span class="n">40</span>, ROWS = <span class="n">21</span>, CELL = <span class="n">30</span>;',
+    '',
+    '<span class="k">function</span> <span class="n">step</span>() {',
+    '  <span class="k">const</span> head = state.snake[<span class="n">0</span>];',
+    '  <span class="k">const</span> nx = head.x + state.dir.x;',
+    '  <span class="k">const</span> ny = head.y + state.dir.y;',
+    '  <span class="k">if</span> (nx &lt; <span class="n">0</span> || ny &lt; <span class="n">0</span> || nx &gt;= COLS) gameOver();',
+    '  <span class="k">const</span> eats = nx === state.star.x &amp;&amp; ny === state.star.y;',
+    '  state.snake.unshift({ x: nx, y: ny });',
+    '  <span class="k">if</span> (eats) {',
+    '    state.score += <span class="n">10</span>;           <span class="c">// star collected!</span>',
+    '    state.stepMs = Math.max(<span class="n">72</span>, state.stepMs - <span class="n">4</span>);',
+    '    burst(nx, ny);  placeStar();',
+    '  } <span class="k">else</span> state.snake.pop();',
+    '}',
+    '',
+    '<span class="c">// glow pass: cyan head → magenta tail</span>',
+    'ctx.shadowColor = <span class="s">"#22d3ee"</span>;  ctx.shadowBlur = <span class="n">22</span>;',
+    '<span class="k">const</span> hue = <span class="n">187</span> + f * <span class="n">130</span>;  <span class="c">// cyan → magenta</span>',
+    '',
+    '<span class="c">// autopilot: BFS to the star, tail stays reachable</span>',
+    '<span class="k">const</span> toStar = bfsPath(head, state.star, blocked);',
+    '<span class="k">if</span> (toStar &amp;&amp; safeAfter(dir)) <span class="k">return</span> dir;',
+  ];
+  const code = document.getElementById("code");
+  const els = lines.map(html => {
+    const d = document.createElement("div");
+    d.className = "ln";
+    d.innerHTML = html === "" ? "&nbsp;" : html;
+    code.appendChild(d);
+    return d;
+  });
+  const steps = ["s1", "s2", "s3", "s4"].map(id => document.getElementById(id));
+  const stepAt = [500, 1500, 2500, 3400];
+  const t0 = performance.now();
+  function tick(now) {
+    const e = now - t0;
+    const n = Math.min(els.length, Math.floor(e / 150));
+    els.forEach((el, i) => { if (i < n) el.classList.add("on"); });
+    steps.forEach((s, i) => { if (e > stepAt[i]) s.classList.add("done"); });
+    if (e < 4600) requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scene A — the prompt</title>
+<style>
+  html, body { margin:0; height:100%; background:#040210; overflow:hidden;
+    font-family:'Segoe UI', system-ui, sans-serif; }
+  #stage { width:1920px; height:1080px; position:relative;
+    background: radial-gradient(ellipse at 50% 42%, #150a38 0%, #0a0520 55%, #040210 100%); }
+  #term { position:absolute; left:260px; top:250px; width:1400px; height:430px;
+    background:rgba(10,6,28,0.92); border:2px solid rgba(34,211,238,0.55); border-radius:18px;
+    box-shadow:0 0 60px rgba(34,211,238,0.25), 0 30px 80px rgba(0,0,0,0.6); }
+  #bar { height:52px; border-bottom:1px solid rgba(148,163,184,0.25);
+    display:flex; align-items:center; padding:0 22px; gap:10px; }
+  .dot { width:15px; height:15px; border-radius:50%; }
+  #bar span { color:#94a3b8; font-size:19px; margin-left:14px; font-family:'JetBrains Mono', monospace; }
+  #body { padding:44px 48px; font-family:'JetBrains Mono', monospace; }
+  #who { color:#f0abfc; font-size:24px; margin-bottom:18px; }
+  #line { color:#e2e8f0; font-size:44px; line-height:1.35; min-height:120px; }
+  #line .gt { color:#22d3ee; }
+  #caret { display:inline-block; width:22px; height:44px; background:#22d3ee;
+    vertical-align:-6px; animation: blink 0.8s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  #cap { position:absolute; left:0; right:0; top:780px; text-align:center;
+    color:#fda4af; font-size:52px; font-weight:800; letter-spacing:0.5px;
+    text-shadow:0 0 30px rgba(244,114,182,0.55); opacity:0; transition:opacity 0.5s; }
+  #cap small { display:block; color:#a5f3fc; font-size:28px; font-weight:600; margin-top:14px;
+    text-shadow:0 0 18px rgba(34,211,238,0.5); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="term">
+    <div id="bar">
+      <div class="dot" style="background:#f472b6"></div>
+      <div class="dot" style="background:#ffd54a"></div>
+      <div class="dot" style="background:#34d399"></div>
+      <span>my AI agent — new session</span>
+    </div>
+    <div id="body">
+      <div id="who">me → agent</div>
+      <div id="line"><span class="gt">&gt;</span> <span id="typed"></span><span id="caret"></span></div>
+    </div>
+  </div>
+  <div id="cap">One prompt. Watch it build a game.<small>no code written by me — the agent does it all</small></div>
+</div>
+<script>
+  const text = "Build a neon snake game that collects stars";
+  const el = document.getElementById("typed");
+  const cap = document.getElementById("cap");
+  let i = 0;
+  const t0 = performance.now();
+  function tick(now) {
+    const elapsed = now - t0;
+    // Type the prompt over ~1.6s starting at 0.35s.
+    const n = Math.max(0, Math.min(text.length, Math.floor((elapsed - 350) / 36)));
+    if (n !== i) { i = n; el.textContent = text.slice(0, i); }
+    if (elapsed > 2150) cap.style.opacity = 1;
+    if (elapsed < 3400) requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+</script>
+</body>
+</html>
