@@ -1,8 +1,8 @@
 # ORBIT SERPENT
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-![Node 22](https://img.shields.io/badge/node-22%2B-brightgreen.svg)
-![make.fun bounty](https://img.shields.io/badge/make.fun-%24100%20bounty-c41c83.svg)
+![make.fun bounty](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800.svg)
+![rank](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800/Tigapandax/orbit-serpent-akun1/rank.svg)
+![reward](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800/Tigapandax/orbit-serpent-akun1/reward.svg)
 
 A neon snake game that collects stars, built by an AI agent from one prompt —
 *"Build a neon snake game that collects stars"* — for the make.fun bounty
